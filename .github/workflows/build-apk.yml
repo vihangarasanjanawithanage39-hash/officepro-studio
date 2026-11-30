@@ -82,10 +82,10 @@ jobs:
           name: web-bundle
           path: app-project/www
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -93,12 +93,19 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android SDK 35 & Build Tools
         run: |
-          yes | sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> $GITHUB_ENV
+          SDKMGR=$(find "$SDK_ROOT" -name "sdkmanager" 2>/dev/null | head -n 1)
+          if [ -z "$SDKMGR" ]; then
+            echo "sdkmanager not found in $SDK_ROOT"
+            exit 1
+          fi
+          set +o pipefail
+          yes | "$SDKMGR" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Initialize Capacitor Android Project
         working-directory: app-project
@@ -119,7 +126,7 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Configure SDK 35 & App Icons
+      - name: Configure SDK 35, App Icons & Native 120Hz Display
         working-directory: app-project
         run: |
           cat << 'EOF' > android/variables.gradle
@@ -140,6 +147,7 @@ jobs:
               cordovaAndroidVersion = '10.1.1'
           }
           EOF
+
           if [ -f "www/icon-512.png" ]; then
             for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
               mkdir -p "android/app/src/main/res/$dir"
@@ -149,18 +157,18 @@ jobs:
             done
           fi
 
-      - name: Enable Native 120Hz Display & Hardware Acceleration
-        working-directory: app-project
-        run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if ! grep -q 'hardwareAccelerated="true"' "$MANIFEST"; then
             sed -i 's/<application /<application android:hardwareAccelerated="true" /' "$MANIFEST"
           fi
-          MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java" | head -n 1)
-          if [ -n "$MAIN_ACT" ]; then
-            PKG_LINE=$(head -n 1 "$MAIN_ACT")
-            cat << EOF > "$MAIN_ACT"
-          $PKG_LINE
+
+          python3 - << 'PY'
+          import glob
+          matches = glob.glob("android/app/src/main/java/**/MainActivity.java", recursive=True)
+          if matches:
+              path = matches[0]
+              pkg = open(path).readline().strip()
+              code = pkg + """
 
           import android.os.Build;
           import android.os.Bundle;
@@ -208,8 +216,10 @@ jobs:
                   }
               }
           }
-          EOF
-          fi
+          """
+              open(path, "w").write(code)
+              print("Updated MainActivity for 120Hz:", path)
+          PY
 
       - name: Compile & Auto-Sign Release APK (Zero Secrets Needed)
         working-directory: app-project/android
@@ -249,14 +259,14 @@ jobs:
           tag_name: v1.0.${{ github.run_number }}
           name: OfficePro Studio v1.0.${{ github.run_number }}
           body: |
-            **OfficePro Studio — 100% Free & Offline All-in-One Office Suite**
+            **OfficePro Studio — 100% Free & Offline 120Hz Office Suite**
             Created by W.Vihanga Rasanjana Withanage
 
             - Word Writer (`.docx` & `.pdf`)
-            - Excel Sheets (`.xlsx`, `.csv` & `.pdf` with formulas)
-            - Slide Deck (`.pptx` & `.pdf` with Present Mode)
-            - PDF Studio (Photos to PDF, Quick Text PDF, Invoice PDF)
-            - Smart Notes & Offline Vault
+            - Excel Sheets (`.xlsx`, `.csv`, Live Chart & `.pdf`)
+            - Slide Deck (`.pptx` & `.pdf`)
+            - PDF Studio (Photos to PDF, Quick Text PDF, Invoice PDF, E-Signature & Doc Scanner)
+            - Universal File Viewer & Smart Notes
           files: app-project/android/OfficePro-Studio.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
