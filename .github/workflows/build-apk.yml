@@ -1,0 +1,262 @@
+name: Build OfficePro Studio (Pages + Android APK)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+# Zero manual secrets needed — uses GitHub's automatic built-in GITHUB_TOKEN only
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages-and-apk"
+  cancel-in-progress: false
+
+jobs:
+  prepare-web:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Auto-Unzip Uploaded ZIP (Supports Direct ZIP Upload)
+        run: |
+          mkdir -p dist_web
+          if [ -f "index.html" ]; then
+            cp -r * dist_web/ 2>/dev/null || true
+          else
+            ZIP_FILE=$(find . -maxdepth 3 -iname "*.zip" ! -path "./.git/*" | head -n 1)
+            if [ -n "$ZIP_FILE" ]; then
+              echo "Found ZIP: $ZIP_FILE — extracting..."
+              unzip -o "$ZIP_FILE" -d dist_web_raw
+              HTML_PATH=$(find dist_web_raw -iname "index.html" | head -n 1)
+              if [ -n "$HTML_PATH" ]; then
+                HTML_DIR=$(dirname "$HTML_PATH")
+                cp -r "$HTML_DIR"/* dist_web/
+              else
+                cp -r dist_web_raw/* dist_web/
+              fi
+            else
+              echo "Error: Neither index.html nor a .zip archive was found!"
+              exit 1
+            fi
+          fi
+          rm -rf dist_web/.git dist_web/.github dist_web/*.zip
+          ls -la dist_web
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist_web
+
+      - name: Upload Web Bundle for APK Job
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-bundle
+          path: dist_web
+
+  deploy-pages:
+    needs: prepare-web
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  build-android-apk:
+    needs: prepare-web
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Web Bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: web-bundle
+          path: app-project/www
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 35 & Build Tools
+        run: |
+          yes | sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Initialize Capacitor Android Project
+        working-directory: app-project
+        run: |
+          npm init -y
+          npm install @capacitor/core@6.1.2 @capacitor/cli@6.1.2 @capacitor/android@6.1.2
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "lk.vihanga.officepro",
+            "appName": "OfficePro Studio",
+            "webDir": "www",
+            "bundledWebRuntime": false,
+            "android": {
+              "allowMixedContent": true
+            }
+          }
+          EOF
+          npx cap add android
+          npx cap sync android
+
+      - name: Configure SDK 35 & App Icons
+        working-directory: app-project
+        run: |
+          cat << 'EOF' > android/variables.gradle
+          ext {
+              minSdkVersion = 23
+              compileSdkVersion = 35
+              targetSdkVersion = 35
+              androidxActivityVersion = '1.9.0'
+              androidxAppCompatVersion = '1.7.0'
+              androidxCoordinatorLayoutVersion = '1.2.0'
+              androidxCoreVersion = '1.13.1'
+              androidxFragmentVersion = '1.7.1'
+              coreSplashScreenVersion = '1.0.1'
+              androidxWebkitVersion = '1.11.0'
+              junitVersion = '4.13.2'
+              androidxJunitVersion = '1.1.5'
+              androidxEspressoCoreVersion = '3.5.1'
+              cordovaAndroidVersion = '10.1.1'
+          }
+          EOF
+          if [ -f "www/icon-512.png" ]; then
+            for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+              mkdir -p "android/app/src/main/res/$dir"
+              cp www/icon-512.png "android/app/src/main/res/$dir/ic_launcher.png"
+              cp www/icon-512.png "android/app/src/main/res/$dir/ic_launcher_round.png"
+              cp www/icon-512.png "android/app/src/main/res/$dir/ic_launcher_foreground.png"
+            done
+          fi
+
+      - name: Enable Native 120Hz Display & Hardware Acceleration
+        working-directory: app-project
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if ! grep -q 'hardwareAccelerated="true"' "$MANIFEST"; then
+            sed -i 's/<application /<application android:hardwareAccelerated="true" /' "$MANIFEST"
+          fi
+          MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java" | head -n 1)
+          if [ -n "$MAIN_ACT" ]; then
+            PKG_LINE=$(head -n 1 "$MAIN_ACT")
+            cat << EOF > "$MAIN_ACT"
+          $PKG_LINE
+
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.view.Display;
+          import android.view.View;
+          import android.view.WindowManager;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  enableHighRefreshRate();
+              }
+
+              @Override
+              public void onResume() {
+                  super.onResume();
+                  enableHighRefreshRate();
+                  if (getBridge() != null && getBridge().getWebView() != null) {
+                      getBridge().getWebView().setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                  }
+              }
+
+              private void enableHighRefreshRate() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && getWindow() != null) {
+                      Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                          ? getDisplay()
+                          : getWindowManager().getDefaultDisplay();
+                      if (display != null) {
+                          Display.Mode bestMode = null;
+                          float maxRate = 60f;
+                          for (Display.Mode mode : display.getSupportedModes()) {
+                              if (mode.getRefreshRate() > maxRate) {
+                                  maxRate = mode.getRefreshRate();
+                                  bestMode = mode;
+                              }
+                          }
+                          if (bestMode != null) {
+                              WindowManager.LayoutParams lp = getWindow().getAttributes();
+                              lp.preferredDisplayModeId = bestMode.getModeId();
+                              getWindow().setAttributes(lp);
+                          }
+                      }
+                  }
+              }
+          }
+          EOF
+          fi
+
+      - name: Compile & Auto-Sign Release APK (Zero Secrets Needed)
+        working-directory: app-project/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease
+          UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ ! -f "$UNSIGNED_APK" ]; then
+            UNSIGNED_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          fi
+          keytool -genkeypair -v \
+            -keystore release-auto.keystore \
+            -alias officepro \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass officepro2026 -keypass officepro2026 \
+            -dname "CN=OfficePro Studio, OU=Apps, O=W.Vihanga Rasanjana Withanage, L=Sri Lanka, C=LK"
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          "$BUILD_TOOLS/zipalign" -v -p 4 "$UNSIGNED_APK" app-aligned.apk
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks release-auto.keystore \
+            --ks-key-alias officepro \
+            --ks-pass pass:officepro2026 \
+            --key-pass pass:officepro2026 \
+            --out OfficePro-Studio.apk \
+            app-aligned.apk
+          "$BUILD_TOOLS/apksigner" verify OfficePro-Studio.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OfficePro-Studio-APK
+          path: app-project/android/OfficePro-Studio.apk
+
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: OfficePro Studio v1.0.${{ github.run_number }}
+          body: |
+            **OfficePro Studio — 100% Free & Offline All-in-One Office Suite**
+            Created by W.Vihanga Rasanjana Withanage
+
+            - Word Writer (`.docx` & `.pdf`)
+            - Excel Sheets (`.xlsx`, `.csv` & `.pdf` with formulas)
+            - Slide Deck (`.pptx` & `.pdf` with Present Mode)
+            - PDF Studio (Photos to PDF, Quick Text PDF, Invoice PDF)
+            - Smart Notes & Offline Vault
+          files: app-project/android/OfficePro-Studio.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
