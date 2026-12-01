@@ -331,7 +331,7 @@ jobs:
                           PdfRenderer.Page page = renderer.openPage(pageIndex);
                           int pw = Math.max(1, page.getWidth());
                           int ph = Math.max(1, page.getHeight());
-                          float scale = Math.min(1.8f, 920f / pw);
+                          float scale = Math.min(2.5f, 1400f / pw);
                           int w = Math.max(1, Math.round(pw * scale));
                           int h = Math.max(1, Math.round(ph * scale));
                           Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
@@ -339,7 +339,7 @@ jobs:
                           canvas.drawColor(Color.WHITE);
                           page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
                           ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                          bmp.compress(Bitmap.CompressFormat.JPEG, 78, baos);
+                          bmp.compress(Bitmap.CompressFormat.JPEG, 85, baos);
                           String b64Img = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
                           bmp.recycle();
                           page.close();
