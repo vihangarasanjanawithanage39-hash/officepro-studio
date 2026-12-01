@@ -231,7 +231,16 @@ jobs:
                       try {
                           byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
                           String safeName = (filename == null || filename.trim().isEmpty()) ? "document.pdf" : filename.replaceAll("[^a-zA-Z0-9._ -]", "_");
+                          String lowerName = safeName.toLowerCase();
                           String safeMime = (mimeType == null || mimeType.trim().isEmpty()) ? "application/octet-stream" : mimeType;
+                          if (lowerName.endsWith(".docx")) safeMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+                          else if (lowerName.endsWith(".xlsx")) safeMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+                          else if (lowerName.endsWith(".pptx")) safeMime = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+                          else if (lowerName.endsWith(".pdf")) safeMime = "application/pdf";
+                          else if (lowerName.endsWith(".csv")) safeMime = "text/csv";
+                          else if (lowerName.endsWith(".txt")) safeMime = "text/plain";
+                          else if (lowerName.endsWith(".png")) safeMime = "image/png";
+                          else if (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")) safeMime = "image/jpeg";
 
                           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                               ContentValues values = new ContentValues();
@@ -264,6 +273,27 @@ jobs:
                           runOnUiThread(() -> Toast.makeText(MainActivity.this, "Save failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
                       }
                       return false;
+                  }
+
+                  private StringBuilder pdfB64Buf = null;
+
+                  @JavascriptInterface
+                  public void beginPdfUpload() {
+                      pdfB64Buf = new StringBuilder(1024 * 256);
+                  }
+
+                  @JavascriptInterface
+                  public void appendPdfChunk(String chunk) {
+                      if (pdfB64Buf != null && chunk != null) {
+                          pdfB64Buf.append(chunk);
+                      }
+                  }
+
+                  @JavascriptInterface
+                  public String finishPdfUpload() {
+                      String full = (pdfB64Buf != null) ? pdfB64Buf.toString() : "";
+                      pdfB64Buf = null;
+                      return openPdfSession(full);
                   }
 
                   @JavascriptInterface
