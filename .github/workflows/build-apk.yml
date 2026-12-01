@@ -1,4 +1,4 @@
-name: Build OfficePro Studio (Pages + Android APK)
+name: Build Office Pro Suite (Pages + Android APK)
 
 on:
   push:
@@ -115,7 +115,7 @@ jobs:
           cat << 'EOF' > capacitor.config.json
           {
             "appId": "lk.vihanga.officepro",
-            "appName": "OfficePro Studio",
+            "appName": "Office Pro Suite",
             "webDir": "www",
             "bundledWebRuntime": false,
             "android": {
@@ -267,6 +267,61 @@ jobs:
                   }
 
                   @JavascriptInterface
+                  public String openPdfSession(String base64Pdf) {
+                      JSONObject result = new JSONObject();
+                      try {
+                          byte[] bytes = Base64.decode(base64Pdf, Base64.DEFAULT);
+                          File tmp = new File(getCacheDir(), "officepro_session.pdf");
+                          try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                              fos.write(bytes);
+                              fos.flush();
+                          }
+                          ParcelFileDescriptor pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY);
+                          PdfRenderer renderer = new PdfRenderer(pfd);
+                          int total = renderer.getPageCount();
+                          renderer.close();
+                          pfd.close();
+                          result.put("total", total);
+                      } catch (Exception e) {
+                          try { result.put("error", e.getMessage()); } catch (Exception ignored) {}
+                      }
+                      return result.toString();
+                  }
+
+                  @JavascriptInterface
+                  public String renderSinglePdfPage(int pageIndex) {
+                      try {
+                          File tmp = new File(getCacheDir(), "officepro_session.pdf");
+                          if (!tmp.exists()) return "";
+                          ParcelFileDescriptor pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY);
+                          PdfRenderer renderer = new PdfRenderer(pfd);
+                          if (pageIndex < 0 || pageIndex >= renderer.getPageCount()) {
+                              renderer.close(); pfd.close(); return "";
+                          }
+                          PdfRenderer.Page page = renderer.openPage(pageIndex);
+                          int pw = Math.max(1, page.getWidth());
+                          int ph = Math.max(1, page.getHeight());
+                          float scale = Math.min(1.8f, 920f / pw);
+                          int w = Math.max(1, Math.round(pw * scale));
+                          int h = Math.max(1, Math.round(ph * scale));
+                          Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                          Canvas canvas = new Canvas(bmp);
+                          canvas.drawColor(Color.WHITE);
+                          page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                          ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                          bmp.compress(Bitmap.CompressFormat.JPEG, 78, baos);
+                          String b64Img = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+                          bmp.recycle();
+                          page.close();
+                          renderer.close();
+                          pfd.close();
+                          return "data:image/jpeg;base64," + b64Img;
+                      } catch (Exception e) {
+                          return "";
+                      }
+                  }
+
+                  @JavascriptInterface
                   public String renderPdfPages(String base64Pdf) {
                       JSONObject result = new JSONObject();
                       JSONArray pages = new JSONArray();
@@ -352,7 +407,7 @@ jobs:
             -alias officepro \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass officepro2026 -keypass officepro2026 \
-            -dname "CN=OfficePro Studio, OU=Apps, O=W.Vihanga Rasanjana Withanage, L=Sri Lanka, C=LK"
+            -dname "CN=Office Pro Suite, OU=Apps, O=W.Vihanga Rasanjana Withanage, L=Sri Lanka, C=LK"
           BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
           "$BUILD_TOOLS/zipalign" -v -p 4 "$UNSIGNED_APK" app-aligned.apk
           "$BUILD_TOOLS/apksigner" sign \
@@ -360,23 +415,23 @@ jobs:
             --ks-key-alias officepro \
             --ks-pass pass:officepro2026 \
             --key-pass pass:officepro2026 \
-            --out OfficePro-Studio.apk \
+            --out Office-Pro-Suite.apk \
             app-aligned.apk
-          "$BUILD_TOOLS/apksigner" verify OfficePro-Studio.apk
+          "$BUILD_TOOLS/apksigner" verify Office-Pro-Suite.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OfficePro-Studio-APK
-          path: app-project/android/OfficePro-Studio.apk
+          name: Office-Pro-Suite-APK
+          path: app-project/android/Office-Pro-Suite.apk
 
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: OfficePro Studio v1.0.${{ github.run_number }}
+          name: Office Pro Suite v1.0.${{ github.run_number }}
           body: |
-            **OfficePro Studio — 100% Free & Offline 120Hz Office Suite**
+            **Office Pro Suite — 100% Free & Offline 120Hz Office Suite**
             Created by W.Vihanga Rasanjana Withanage
 
             - Native Android Downloads Saver (`Downloads/OfficePro/` for PDF, DOCX, XLSX, PPTX, PNG, CSV, TXT)
@@ -385,6 +440,6 @@ jobs:
             - Slide Deck (`.pptx` & `.pdf`)
             - PDF Studio (Photos to PDF, Quick Text PDF, Invoice PDF, E-Signature & Doc Scanner)
             - Universal File Viewer & Smart Notes
-          files: app-project/android/OfficePro-Studio.apk
+          files: app-project/android/Office-Pro-Suite.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
