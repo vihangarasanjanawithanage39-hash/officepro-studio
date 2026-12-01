@@ -112,12 +112,18 @@ jobs:
         run: |
           npm init -y
           npm install @capacitor/core@6.1.2 @capacitor/cli@6.1.2 @capacitor/android@6.1.2
-          cat << 'EOF' > capacitor.config.json
+          PAGES_URL="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
+          cat << EOF > capacitor.config.json
           {
             "appId": "lk.vihanga.officepro",
             "appName": "Office Pro Suite",
             "webDir": "www",
             "bundledWebRuntime": false,
+            "server": {
+              "url": "$PAGES_URL",
+              "cleartext": true,
+              "androidScheme": "https"
+            },
             "android": {
               "allowMixedContent": true
             }
